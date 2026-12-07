@@ -1,197 +1,200 @@
 # async-fifo
 
-FIFO asincron parametrizabil pentru transfer de date între două domenii
-de ceas necorelate. SystemVerilog, verificat cu testbench cu model de referință.
+*[Română](README.ro.md)*
 
-- [Schemă bloc](#schemă-bloc)
-- [Interfață](#interfață)
-- [Semnale interne](#semnale-interne)
-- [Module](#module)
-- [Cum se rulează](#cum-se-rulează)
-- [Cum funcționează](#cum-funcționează)
-- [Codul Gray](#codul-gray)
-- [Verificare](#verificare)
-- [Ce aș face diferit](#ce-aș-face-diferit)
+Parameterizable asynchronous FIFO for passing data between two unrelated clock
+domains. Written in SystemVerilog and verified with a testbench against a
+reference model.
 
-## Schemă bloc
+- [Block diagram](#block-diagram)
+- [Interface](#interface)
+- [Internal signals](#internal-signals)
+- [Modules](#modules)
+- [Running](#running)
+- [How it works](#how-it-works)
+- [Gray code](#gray-code)
+- [Verification](#verification)
+- [What I would do differently](#what-i-would-do-differently)
 
-![Schemă bloc async_fifo](docs/async_fifo_block.svg)
+## Block diagram
 
-- **Albastru:** tot ce rulează pe `wr_clk`.
-- **Portocaliu:** tot ce rulează pe `rd_clk`.
-- **Galben:** sincronizatoarele, singurele locuri unde un semnal intră în alt domeniu.
-- **Mov:** pointerii în cod Gray, singurele semnale care traversează granița.
+![async_fifo block diagram](docs/en/async_fifo_block.svg)
 
-Memoria e comună: scrie în ea domeniul de scriere, citește din ea domeniul de citire.
+- **Blue:** everything clocked by `wr_clk`.
+- **Orange:** everything clocked by `rd_clk`.
+- **Yellow:** the synchronizers, the only places where a signal enters the other domain.
+- **Purple:** the Gray-coded pointers, the only signals that cross the boundary.
 
-## Interfață
+The memory is shared: the write domain writes into it and the read domain reads from it.
 
-Porturile modulului de top `async_fifo`.
+## Interface
 
-### Parametri
+Ports of the top-level module `async_fifo`.
 
-| Parametru | Implicit | Descriere |
+### Parameters
+
+| Parameter | Default | Description |
 |---|---|---|
-| `WIDTH` | 8 | Lățimea unui cuvânt de date, în biți |
-| `DEPTH` | 8 | Numărul de locații din FIFO. **Trebuie să fie putere a lui 2** |
+| `WIDTH` | 8 | Width of one data word, in bits |
+| `DEPTH` | 8 | Number of FIFO entries. **Must be a power of 2** |
 
-Intern: `ADDR_W = $clog2(DEPTH)` — numărul de biți de adresă (3 pentru `DEPTH = 8`).
+Internally, `ADDR_W = $clog2(DEPTH)` is the number of address bits (3 for `DEPTH = 8`).
 
-### Domeniul de scriere
+### Write domain
 
-| Semnal | Dir | Lățime | Descriere |
+| Signal | Dir | Width | Description |
 |---|---|---|---|
-| `wr_clk` | in | 1 | Ceasul de scriere. Toate semnalele din acest tabel sunt sincrone cu el |
-| `wr_rst_n` | in | 1 | Reset asincron, activ pe 0. Aduce pointerul de scriere la 0 și `full` la 0. Se presupune eliberat sincron cu `wr_clk` |
-| `wr_en` | in | 1 | Cerere de scriere. Scrierea are loc pe frontul lui `wr_clk` **doar dacă** `wr_en = 1` și `full = 0`. Pe `full = 1` cererea e ignorată |
-| `wr_data` | in | `WIDTH` | Datele de scris, eșantionate pe același front ca `wr_en` |
-| `full` | out | 1 | FIFO-ul e plin, nu mai acceptă scrieri. Ieșire de registru. **Pesimist:** se ridică la timp, dar poate coborî cu câteva cicluri întârziere după o citire |
+| `wr_clk` | in | 1 | Write clock. Every signal in this table is synchronous to it |
+| `wr_rst_n` | in | 1 | Asynchronous active-low reset. Clears the write pointer and `full`. Assumed to be released synchronously to `wr_clk` |
+| `wr_en` | in | 1 | Write request. A write happens on the rising edge of `wr_clk` **only if** `wr_en = 1` and `full = 0`. Requests while `full = 1` are ignored |
+| `wr_data` | in | `WIDTH` | Data to write, sampled on the same edge as `wr_en` |
+| `full` | out | 1 | FIFO is full and accepts no more writes. Registered output. **Pessimistic:** it asserts on time, but can stay high for a few cycles after a read |
 
-### Domeniul de citire
+### Read domain
 
-| Semnal | Dir | Lățime | Descriere |
+| Signal | Dir | Width | Description |
 |---|---|---|---|
-| `rd_clk` | in | 1 | Ceasul de citire. Toate semnalele din acest tabel sunt sincrone cu el |
-| `rd_rst_n` | in | 1 | Reset asincron, activ pe 0. Aduce pointerul de citire la 0 și `empty` la 1. Se presupune eliberat sincron cu `rd_clk` |
-| `rd_en` | in | 1 | Cerere de citire. Elementul curent e consumat pe frontul lui `rd_clk` **doar dacă** `rd_en = 1` și `empty = 0` |
-| `rd_data` | out | `WIDTH` | Elementul cel mai vechi din FIFO. **First-word-fall-through:** e valid oricând `empty = 0`, fără să aștepți un ciclu după `rd_en` |
-| `empty` | out | 1 | FIFO-ul e gol, `rd_data` nu e valid. Ieșire de registru. **Pesimist:** se ridică la timp, dar poate coborî cu câteva cicluri întârziere după o scriere |
+| `rd_clk` | in | 1 | Read clock. Every signal in this table is synchronous to it |
+| `rd_rst_n` | in | 1 | Asynchronous active-low reset. Clears the read pointer and sets `empty`. Assumed to be released synchronously to `rd_clk` |
+| `rd_en` | in | 1 | Read request. The current entry is consumed on the rising edge of `rd_clk` **only if** `rd_en = 1` and `empty = 0` |
+| `rd_data` | out | `WIDTH` | Oldest entry in the FIFO. **First-word fall-through:** valid whenever `empty = 0`, with no extra cycle after `rd_en` |
+| `empty` | out | 1 | FIFO is empty and `rd_data` is not valid. Registered output. **Pessimistic:** it asserts on time, but can stay high for a few cycles after a write |
 
-### Cum se folosește
+### Usage
 
-- **Scriere:** pui `wr_data` și `wr_en = 1`. Dacă pe front `full = 0`, datele au intrat.
-- **Citire:** cât timp `empty = 0`, `rd_data` e primul element. Pui `rd_en = 1` și pe front elementul e consumat; `rd_data` trece la următorul.
-- O dată scrisă apare la ieșire după aproximativ **3 fronturi de `rd_clk`** (2 de sincronizare + 1 pentru registrul `empty`).
+- **Write:** drive `wr_data` and `wr_en = 1`. If `full = 0` on the edge, the data is stored.
+- **Read:** while `empty = 0`, `rd_data` holds the first entry. Drive `rd_en = 1` and the entry is consumed on the edge; `rd_data` then moves to the next one.
+- A written word appears at the output after about **3 `rd_clk` edges**: 2 for synchronization and 1 for the `empty` register.
 
-## Semnale interne
+## Internal signals
 
-| Semnal | Lățime | Domeniu | Produs de | Descriere |
+| Signal | Width | Domain | Driven by | Description |
 |---|---|---|---|---|
-| `waddr` | `ADDR_W` | scriere | `wr_ptr_full` | Adresa locației în care se scrie. Pointerul binar fără bitul suplimentar |
-| `raddr` | `ADDR_W` | citire | `rd_ptr_empty` | Adresa locației din care se citește |
-| `wptr_gray` | `ADDR_W+1` | scriere | `wr_ptr_full` | Pointerul de scriere în cod Gray, ieșire directă de registru. Pleacă spre domeniul de citire |
-| `rptr_gray` | `ADDR_W+1` | citire | `rd_ptr_empty` | Pointerul de citire în cod Gray, ieșire directă de registru. Pleacă spre domeniul de scriere |
-| `rq2_wptr_gray` | `ADDR_W+1` | citire | `u_sync_w2r` | `wptr_gray` după 2 flip-flopuri pe `rd_clk`. Folosit la calculul lui `empty` |
-| `wq2_rptr_gray` | `ADDR_W+1` | scriere | `u_sync_r2w` | `rptr_gray` după 2 flip-flopuri pe `wr_clk`. Folosit la calculul lui `full` |
-| `wr_en && !full` | 1 | scriere | `async_fifo` | Enable-ul de scriere al memoriei. Aceeași condiție după care avansează și pointerul |
+| `waddr` | `ADDR_W` | write | `wr_ptr_full` | Address being written. The binary pointer without its extra bit |
+| `raddr` | `ADDR_W` | read | `rd_ptr_empty` | Address being read |
+| `wptr_gray` | `ADDR_W+1` | write | `wr_ptr_full` | Gray-coded write pointer, straight from a register. Goes to the read domain |
+| `rptr_gray` | `ADDR_W+1` | read | `rd_ptr_empty` | Gray-coded read pointer, straight from a register. Goes to the write domain |
+| `rq2_wptr_gray` | `ADDR_W+1` | read | `u_sync_w2r` | `wptr_gray` after 2 flip-flops on `rd_clk`. Used to compute `empty` |
+| `wq2_rptr_gray` | `ADDR_W+1` | write | `u_sync_r2w` | `rptr_gray` after 2 flip-flops on `wr_clk`. Used to compute `full` |
+| `wr_en && !full` | 1 | write | `async_fifo` | Memory write enable. The same condition that advances the write pointer |
 
-**Convenția de nume:** `wq2_rptr_gray` = pointerul de **r**ead, trecut prin **2** flip-flopuri (**q2**), văzut în domeniul de **w**rite.
+**Naming convention:** `wq2_rptr_gray` is the **r**ead pointer, passed through **2** flip-flops (**q2**), as seen in the **w**rite domain.
 
-## Module
+## Modules
 
-| Modul | Fișier | Rol pe scurt |
+| Module | File | Purpose |
 |---|---|---|
-| `async_fifo` | `rtl/async_fifo.sv` | Top. Leagă celelalte module, nu are logică proprie |
-| `fifo_mem` | `rtl/fifo_mem.sv` | Memoria dual-port |
-| `wr_ptr_full` | `rtl/wr_ptr_full.sv` | Pointerul de scriere și flag-ul `full` |
-| `rd_ptr_empty` | `rtl/rd_ptr_empty.sv` | Pointerul de citire și flag-ul `empty` |
-| `sync_2ff` | `rtl/sync_2ff.sv` | Sincronizator cu 2 flip-flopuri |
-| `sync_fifo` | `rtl/sync_fifo.sv` | FIFO sincron, pe un singur ceas (încălzire, independent de restul) |
+| `async_fifo` | `rtl/async_fifo.sv` | Top level. Connects the other modules and has no logic of its own |
+| `fifo_mem` | `rtl/fifo_mem.sv` | Dual-port memory |
+| `wr_ptr_full` | `rtl/wr_ptr_full.sv` | Write pointer and `full` flag |
+| `rd_ptr_empty` | `rtl/rd_ptr_empty.sv` | Read pointer and `empty` flag |
+| `sync_2ff` | `rtl/sync_2ff.sv` | Two-flip-flop synchronizer |
+| `sync_fifo` | `rtl/sync_fifo.sv` | Single-clock FIFO (warm-up, independent of the rest) |
 
-### `async_fifo` — modulul de top
+### `async_fifo`: top level
 
-Instanțiază blocurile și le conectează ca în schema bloc. Singura logică de aici
-e condiția `wr_en && !full` pentru enable-ul memoriei.
+Instantiates the blocks and connects them as shown in the block diagram. The
+only logic here is the `wr_en && !full` write enable for the memory.
 
-| Instanță | Modul | Domeniu | Rol |
+| Instance | Module | Domain | Role |
 |---|---|---|---|
-| `u_mem` | `fifo_mem` | ambele | Stochează datele |
-| `u_wr_ptr` | `wr_ptr_full` | scriere | Avansează pointerul de scriere, calculează `full` |
-| `u_rd_ptr` | `rd_ptr_empty` | citire | Avansează pointerul de citire, calculează `empty` |
-| `u_sync_r2w` | `sync_2ff` | scriere | Aduce `rptr_gray` în domeniul de scriere |
-| `u_sync_w2r` | `sync_2ff` | citire | Aduce `wptr_gray` în domeniul de citire |
+| `u_mem` | `fifo_mem` | both | Stores the data |
+| `u_wr_ptr` | `wr_ptr_full` | write | Advances the write pointer, computes `full` |
+| `u_rd_ptr` | `rd_ptr_empty` | read | Advances the read pointer, computes `empty` |
+| `u_sync_r2w` | `sync_2ff` | write | Brings `rptr_gray` into the write domain |
+| `u_sync_w2r` | `sync_2ff` | read | Brings `wptr_gray` into the read domain |
 
-Porturile sunt cele din [Interfață](#interfață).
+The ports are listed under [Interface](#interface).
 
-### `fifo_mem` — memoria dual-port
+### `fifo_mem`: dual-port memory
 
-Un tablou de `2^ADDR_W` cuvinte. Scrierea e sincronă pe `wr_clk`; citirea e
-combinațională (`rd_data = mem[raddr]`).
+An array of `2^ADDR_W` words. Writes are synchronous to `wr_clk`; reads are
+combinational (`rd_data = mem[raddr]`).
 
-Citirea combinațională din alt domeniu e sigură: o locație devine citibilă doar
-după ce `empty` coboară, adică la cel puțin 2–3 fronturi de `rd_clk` după
-scriere. Până atunci datele sunt de mult stabile.
+Reading combinationally from the other domain is safe. An entry only becomes
+readable after `empty` goes low, which is at least 2–3 `rd_clk` edges after
+the write, so by then the stored data has been stable for a long time.
 
-| Parametru | Descriere |
+| Parameter | Description |
 |---|---|
-| `WIDTH` | Lățimea unui cuvânt |
-| `ADDR_W` | Biți de adresă; memoria are `2^ADDR_W` locații |
+| `WIDTH` | Word width |
+| `ADDR_W` | Address bits; the memory has `2^ADDR_W` entries |
 
-| Semnal | Dir | Lățime | Descriere |
+| Signal | Dir | Width | Description |
 |---|---|---|---|
-| `wr_clk` | in | 1 | Ceasul de scriere |
-| `wr_en` | in | 1 | Scrie `wr_data` la `waddr` pe frontul lui `wr_clk`. În top e legat la `wr_en && !full` |
-| `waddr` | in | `ADDR_W` | Adresa de scriere |
-| `wr_data` | in | `WIDTH` | Datele de scris |
-| `raddr` | in | `ADDR_W` | Adresa de citire |
-| `rd_data` | out | `WIDTH` | Conținutul locației `raddr`, combinațional |
+| `wr_clk` | in | 1 | Write clock |
+| `wr_en` | in | 1 | Writes `wr_data` to `waddr` on the rising edge of `wr_clk`. Connected to `wr_en && !full` in the top level |
+| `waddr` | in | `ADDR_W` | Write address |
+| `wr_data` | in | `WIDTH` | Data to write |
+| `raddr` | in | `ADDR_W` | Read address |
+| `rd_data` | out | `WIDTH` | Contents of entry `raddr`, combinational |
 
-### `wr_ptr_full` — pointerul de scriere și `full`
+### `wr_ptr_full`: write pointer and `full`
 
-Rulează integral pe `wr_clk`. La fiecare front:
+Runs entirely on `wr_clk`. On every edge:
 
-1. Dacă `wr_en && !full`, pointerul binar `wbin` crește cu 1.
-2. Noua valoare e convertită în Gray (`gray = bin ^ (bin >> 1)`) și salvată în registrul `wptr_gray`.
-3. `full` se recalculează comparând noul pointer Gray cu pointerul de citire sincronizat:
+1. If `wr_en && !full`, the binary pointer `wbin` increments by 1.
+2. The new value is converted to Gray code (`gray = bin ^ (bin >> 1)`) and stored in the `wptr_gray` register.
+3. `full` is recomputed by comparing the new Gray pointer with the synchronized read pointer:
 
 ```systemverilog
-full <= (wgray_next == (wq2_rptr_gray ^ TOP2));   // TOP2 = 1100 pentru ADDR_W = 3
+full <= (wgray_next == (wq2_rptr_gray ^ TOP2));   // TOP2 = 1100 for ADDR_W = 3
 ```
 
-Adică: plin când cei doi biți de sus sunt inversați și restul egali
-(explicația la [Condiția de plin în cod Gray](#condiția-de-plin-în-cod-gray)).
+In words, the FIFO is full when the top two bits are inverted and all other bits
+are equal (explained under [Full condition in Gray code](#full-condition-in-gray-code)).
 
-| Parametru | Descriere |
+| Parameter | Description |
 |---|---|
-| `ADDR_W` | Biți de adresă; pointerii au `ADDR_W+1` biți |
+| `ADDR_W` | Address bits; pointers are `ADDR_W+1` bits wide |
 
-| Semnal | Dir | Lățime | Descriere |
+| Signal | Dir | Width | Description |
 |---|---|---|---|
-| `wr_clk` | in | 1 | Ceasul de scriere |
-| `wr_rst_n` | in | 1 | Reset asincron activ pe 0: pointeri la 0, `full` la 0 |
-| `wr_en` | in | 1 | Cerere de scriere |
-| `wq2_rptr_gray` | in | `ADDR_W+1` | Pointerul de citire, Gray, deja sincronizat în `wr_clk` |
-| `waddr` | out | `ADDR_W` | Adresa de scriere (`wbin` fără MSB) |
-| `wptr_gray` | out | `ADDR_W+1` | Pointerul de scriere în Gray, ieșire de registru |
-| `full` | out | 1 | FIFO plin, ieșire de registru |
+| `wr_clk` | in | 1 | Write clock |
+| `wr_rst_n` | in | 1 | Asynchronous active-low reset: pointers to 0, `full` to 0 |
+| `wr_en` | in | 1 | Write request |
+| `wq2_rptr_gray` | in | `ADDR_W+1` | Gray-coded read pointer, already synchronized to `wr_clk` |
+| `waddr` | out | `ADDR_W` | Write address (`wbin` without its MSB) |
+| `wptr_gray` | out | `ADDR_W+1` | Gray-coded write pointer, registered |
+| `full` | out | 1 | FIFO full, registered |
 
-| Semnal intern | Descriere |
+| Internal signal | Description |
 |---|---|
-| `wbin` | Pointerul de scriere în binar, registru |
-| `wbin_next` | `wbin + (wr_en && !full)` — valoarea de după frontul curent |
-| `wgray_next` | `wbin_next` convertit în Gray |
-| `TOP2` | Masca pentru cei doi biți de sus ai pointerului |
+| `wbin` | Binary write pointer, registered |
+| `wbin_next` | `wbin + (wr_en && !full)`, the value after the current edge |
+| `wgray_next` | `wbin_next` converted to Gray code |
+| `TOP2` | Mask for the top two bits of the pointer |
 
-Se compară `wgray_next`, nu `wptr_gray`: așa `full` reflectă deja scrierea de
-pe frontul curent și nu întârzie cu un ciclu.
+The comparison uses `wgray_next` rather than `wptr_gray`. That way `full`
+already accounts for the write on the current edge instead of lagging by a cycle.
 
-### `rd_ptr_empty` — pointerul de citire și `empty`
+### `rd_ptr_empty`: read pointer and `empty`
 
-Oglinda lui `wr_ptr_full`, pe `rd_clk`. La fiecare front:
+The mirror image of `wr_ptr_full`, on `rd_clk`. On every edge:
 
-1. Dacă `rd_en && !empty`, pointerul binar `rbin` crește cu 1.
-2. Noua valoare e convertită în Gray și salvată în `rptr_gray`.
-3. `empty` se recalculează: gol când pointerii Gray sunt identici pe toți biții.
+1. If `rd_en && !empty`, the binary pointer `rbin` increments by 1.
+2. The new value is converted to Gray code and stored in `rptr_gray`.
+3. `empty` is recomputed: the FIFO is empty when both Gray pointers are equal in every bit.
 
 ```systemverilog
 empty <= (rgray_next == rq2_wptr_gray);
 ```
 
-| Semnal | Dir | Lățime | Descriere |
+| Signal | Dir | Width | Description |
 |---|---|---|---|
-| `rd_clk` | in | 1 | Ceasul de citire |
-| `rd_rst_n` | in | 1 | Reset asincron activ pe 0: pointeri la 0, `empty` la 1 |
-| `rd_en` | in | 1 | Cerere de citire |
-| `rq2_wptr_gray` | in | `ADDR_W+1` | Pointerul de scriere, Gray, deja sincronizat în `rd_clk` |
-| `raddr` | out | `ADDR_W` | Adresa de citire (`rbin` fără MSB) |
-| `rptr_gray` | out | `ADDR_W+1` | Pointerul de citire în Gray, ieșire de registru |
-| `empty` | out | 1 | FIFO gol, ieșire de registru |
+| `rd_clk` | in | 1 | Read clock |
+| `rd_rst_n` | in | 1 | Asynchronous active-low reset: pointers to 0, `empty` to 1 |
+| `rd_en` | in | 1 | Read request |
+| `rq2_wptr_gray` | in | `ADDR_W+1` | Gray-coded write pointer, already synchronized to `rd_clk` |
+| `raddr` | out | `ADDR_W` | Read address (`rbin` without its MSB) |
+| `rptr_gray` | out | `ADDR_W+1` | Gray-coded read pointer, registered |
+| `empty` | out | 1 | FIFO empty, registered |
 
-Semnalele interne sunt analoage: `rbin`, `rbin_next`, `rgray_next`.
+The internal signals follow the same pattern: `rbin`, `rbin_next`, `rgray_next`.
 
-### `sync_2ff` — sincronizatorul
+### `sync_2ff`: synchronizer
 
-Aduce un semnal dintr-un domeniu de ceas în altul prin două flip-flopuri în serie:
+Brings a signal from one clock domain into another through two flip-flops in series:
 
 ```
             ┌──────┐        ┌──────┐
@@ -200,161 +203,160 @@ Aduce un semnal dintr-un domeniu de ceas în altul prin două flip-flopuri în s
    clk ────────┴───────────────┘
 ```
 
-Primul flip-flop (`meta`) poate intra în metastabilitate dacă `d` se schimbă
-chiar pe front. Are o perioadă întreagă de ceas să se stabilizeze înainte ca al
-doilea să-l eșantioneze.
+The first flip-flop (`meta`) can go metastable if `d` changes right at the clock
+edge. It then has a full clock period to settle before the second flip-flop
+samples it.
 
-Pentru `WIDTH > 1`, biții se sincronizează independent și pot ajunge în cicluri
-diferite. De aceea pe aici trec doar pointeri Gray, unde se schimbă un singur bit
-pe pas.
+When `WIDTH > 1`, each bit is synchronized independently, and different bits
+can land in different cycles. That is why only Gray-coded pointers go through
+here: they change a single bit per step.
 
-Registrele au atributul `(* ASYNC_REG = "TRUE" *)`: Vivado le plasează apropiat,
-nu le optimizează și le tratează corect în analiza de timing.
+The registers carry the `(* ASYNC_REG = "TRUE" *)` attribute, which tells Vivado
+to place them close together, keep them from being optimized away, and treat
+them correctly in timing analysis.
 
-| Parametru | Descriere |
+| Parameter | Description |
 |---|---|
-| `WIDTH` | Numărul de biți sincronizați (în top: `ADDR_W+1`) |
+| `WIDTH` | Number of bits to synchronize (`ADDR_W+1` in the top level) |
 
-| Semnal | Dir | Lățime | Descriere |
+| Signal | Dir | Width | Description |
 |---|---|---|---|
-| `clk` | in | 1 | Ceasul domeniului **destinație** |
-| `rst_n` | in | 1 | Reset asincron activ pe 0, al domeniului destinație |
-| `d` | in | `WIDTH` | Semnalul venit din celălalt domeniu |
-| `q` | out | `WIDTH` | Semnalul sincronizat, întârziat cu 2 fronturi de `clk` |
+| `clk` | in | 1 | Clock of the **destination** domain |
+| `rst_n` | in | 1 | Asynchronous active-low reset of the destination domain |
+| `d` | in | `WIDTH` | Signal coming from the other domain |
+| `q` | out | `WIDTH` | Synchronized signal, delayed by 2 `clk` edges |
 
-### `sync_fifo` — FIFO sincron (încălzire)
+### `sync_fifo`: synchronous FIFO (warm-up)
 
-FIFO pe un singur ceas, independent de restul proiectului. Aceeași idee cu bitul
-suplimentar în pointeri, dar fără cod Gray și fără sincronizatoare, pentru că
-nimic nu traversează domenii. Flag-urile sunt combinaționale și **exacte**.
+A single-clock FIFO, independent of the rest of the project. It uses the same
+extra-pointer-bit idea, but no Gray code and no synchronizers, because nothing
+crosses a clock domain. The flags are combinational and **exact**.
 
-![Schemă bloc sync_fifo](docs/sync_fifo_block.svg)
+![sync_fifo block diagram](docs/en/sync_fifo_block.svg)
 
-- **Verde:** logică combinațională — se recalculează imediat ce se schimbă intrările.
-- **Alb cu triunghi:** registre (flip-flopuri) — se actualizează doar pe `posedge clk`.
-- **Buclele `+1`:** registrul plus sumatorul formează un numărător care avansează doar când e activat.
-- **Buclele `full → do_write` și `empty → do_read`:** flag-urile blochează singure scrierea pe plin și citirea pe gol.
+- **Green:** combinational logic, which re-evaluates as soon as its inputs change.
+- **White with a triangle:** registers (flip-flops), which update only on `posedge clk`.
+- **The `+1` loops:** each register plus its adder forms a counter that advances only when enabled.
+- **The `full → do_write` and `empty → do_read` loops:** the flags themselves block writes when full and reads when empty.
 
-**Ce se întâmplă la un front de `clk`:**
+**What happens on a `clk` edge:**
 
-1. *Înainte de front*, logica combinațională a calculat deja `do_write = wr_en && !full` și `do_read = rd_en && !empty`.
-2. *Pe front*:
-   - dacă `do_write`: `mem[waddr] <= wr_data` și `wptr` crește cu 1;
-   - dacă `do_read`: `rptr` crește cu 1.
-3. *După front*: `full` și `empty` se recalculează din noii pointeri, iar `rd_data = mem[raddr]` arată următorul element.
+1. *Before the edge*, the combinational logic has already computed `do_write = wr_en && !full` and `do_read = rd_en && !empty`.
+2. *On the edge*:
+   - if `do_write`: `mem[waddr] <= wr_data`, and `wptr` increments by 1;
+   - if `do_read`: `rptr` increments by 1.
+3. *After the edge*, `full` and `empty` are recomputed from the new pointers, and `rd_data = mem[raddr]` shows the next entry.
 
-O dată scrisă e disponibilă la citire imediat după frontul de scriere: `empty` coboară în același ciclu.
+A written word is readable right after the write edge, because `empty` goes low in the same cycle.
 
-| Semnal intern | Lățime | Tip | Descriere |
+| Internal signal | Width | Type | Description |
 |---|---|---|---|
-| `wptr` | `ADDR_W+1` | registru | Pointerul de scriere, cu bit suplimentar |
-| `rptr` | `ADDR_W+1` | registru | Pointerul de citire, cu bit suplimentar |
-| `do_write` | 1 | combinațional | `wr_en && !full` — scrierea chiar are loc; e și write-enable-ul memoriei (`we`) |
-| `do_read` | 1 | combinațional | `rd_en && !empty` — citirea chiar are loc |
-| `waddr` | `ADDR_W` | fir | `wptr[ADDR_W-1:0]`, pointerul fără bitul suplimentar |
-| `raddr` | `ADDR_W` | fir | `rptr[ADDR_W-1:0]` |
+| `wptr` | `ADDR_W+1` | register | Write pointer, with the extra bit |
+| `rptr` | `ADDR_W+1` | register | Read pointer, with the extra bit |
+| `do_write` | 1 | combinational | `wr_en && !full`, meaning a write actually happens. Also the memory write enable (`we`) |
+| `do_read` | 1 | combinational | `rd_en && !empty`, meaning a read actually happens |
+| `waddr` | `ADDR_W` | wire | `wptr[ADDR_W-1:0]`, the pointer without its extra bit |
+| `raddr` | `ADDR_W` | wire | `rptr[ADDR_W-1:0]` |
 
 | | `sync_fifo` | `async_fifo` |
 |---|---|---|
-| Ceasuri | 1 | 2, necorelate |
-| Pointeri | binari | binari + Gray |
-| Sincronizatoare | nu | 2 × `sync_2ff` |
-| `full` / `empty` | combinaționale, exacte | registre, pesimiste |
-| Scriere → disponibil la citire | imediat după front | ~3 fronturi de `rd_clk` |
+| Clocks | 1 | 2, unrelated |
+| Pointers | binary | binary + Gray |
+| Synchronizers | none | 2 × `sync_2ff` |
+| `full` / `empty` | combinational, exact | registered, pessimistic |
+| Write → readable | right after the edge | ~3 `rd_clk` edges |
 
-| Semnal | Dir | Lățime | Descriere |
+| Signal | Dir | Width | Description |
 |---|---|---|---|
-| `clk` | in | 1 | Ceasul comun |
-| `rst_n` | in | 1 | Reset asincron activ pe 0 |
-| `wr_en` | in | 1 | Cerere de scriere, acceptată dacă `!full` |
-| `wr_data` | in | `WIDTH` | Datele de scris |
-| `full` | out | 1 | Plin: adresele egale, bitul suplimentar diferit |
-| `rd_en` | in | 1 | Cerere de citire, acceptată dacă `!empty` |
-| `rd_data` | out | `WIDTH` | Elementul cel mai vechi (first-word-fall-through) |
-| `empty` | out | 1 | Gol: pointerii identici |
+| `clk` | in | 1 | Shared clock |
+| `rst_n` | in | 1 | Asynchronous active-low reset |
+| `wr_en` | in | 1 | Write request, accepted when `!full` |
+| `wr_data` | in | `WIDTH` | Data to write |
+| `full` | out | 1 | Full: same address, different extra bit |
+| `rd_en` | in | 1 | Read request, accepted when `!empty` |
+| `rd_data` | out | `WIDTH` | Oldest entry (first-word fall-through) |
+| `empty` | out | 1 | Empty: pointers are identical |
 
-### Testbench-uri
+### Testbenches
 
-| Fișier | Ce face |
+| File | What it does |
 |---|---|
-| `tb/tb_async_fifo.sv` | Două ceasuri necorelate (100 MHz / ~73 MHz), coadă ca model de referință, 8 faze cu rate diferite de scriere/citire, sumar de coverage. Scrie `build/wave.vcd` |
-| `tb/tb_sync_fifo.sv` | Test random pentru `sync_fifo`; verifică flag-urile exact, în ambele sensuri |
+| `tb/tb_async_fifo.sv` | Two unrelated clocks (100 MHz / ~73 MHz), a queue as the reference model, 8 phases with different write/read rates, and a coverage summary. Dumps `build/wave.vcd` |
+| `tb/tb_sync_fifo.sv` | Random test for `sync_fifo`; checks both flags exactly, in both directions |
 
-## Cum se rulează
+## Running
 
 ```bash
-make sim       # FIFO asincron, Icarus Verilog
-make sim-sync  # FIFO sincron (încălzire)
-make wave      # deschide GTKWave pe build/wave.vcd
+make sim       # asynchronous FIFO, Icarus Verilog
+make sim-sync  # synchronous FIFO (warm-up)
+make wave      # open build/wave.vcd in GTKWave
 ```
 
-Necesită [Icarus Verilog](https://bleyer.org/icarus/) ≥ 12 (include și GTKWave).
+Requires [Icarus Verilog](https://bleyer.org/icarus/) 12 or newer (GTKWave is bundled).
 
-### Structură
+### Directory layout
 
 ```
 async-fifo/
 ├── rtl/
-│   ├── async_fifo.sv      top
-│   ├── fifo_mem.sv        memorie dual-port
-│   ├── wr_ptr_full.sv     pointer de scriere + full
-│   ├── rd_ptr_empty.sv    pointer de citire + empty
-│   ├── sync_2ff.sv        sincronizator cu 2 FF
-│   └── sync_fifo.sv       FIFO sincron (încălzire)
+│   ├── async_fifo.sv      top level
+│   ├── fifo_mem.sv        dual-port memory
+│   ├── wr_ptr_full.sv     write pointer + full
+│   ├── rd_ptr_empty.sv    read pointer + empty
+│   ├── sync_2ff.sv        2-FF synchronizer
+│   └── sync_fifo.sv       synchronous FIFO (warm-up)
 ├── tb/
 │   ├── tb_async_fifo.sv
 │   └── tb_sync_fifo.sv
 ├── docs/
-│   ├── async_fifo_block.svg   schemă bloc FIFO asincron
-│   ├── sync_fifo_block.svg    schemă bloc FIFO sincron
-│   └── bin2gray.svg           circuitul binar → Gray
+│   ├── en/                diagrams, English labels
+│   └── *.svg              diagrams, Romanian labels
 └── Makefile
 ```
 
-## Cum funcționează
+## How it works
 
-### Bitul suplimentar
+### The extra pointer bit
 
-Pointerii sunt pe `log2(DEPTH)+1` biți. Bitul suplimentar distinge
-gol de plin: pointeri identici complet = gol, identici pe adresă
-dar diferiți pe bitul suplimentar = plin.
+Pointers are `log2(DEPTH)+1` bits wide. The extra bit tells empty apart from
+full. If the pointers are identical in every bit, the FIFO is empty. If the
+address bits match but the extra bit differs, it is full.
 
-| Situație | `wbin` | `rbin` | |
+| Case | `wbin` | `rbin` | |
 |---|---|---|---|
-| gol | `0011` | `0011` | identici complet |
-| plin | `1011` | `0011` | adresa `011` egală, MSB diferit |
+| empty | `0011` | `0011` | identical |
+| full | `1011` | `0011` | address `011` matches, MSB differs |
 
-De ce pointerii traversează granița în cod Gray, cum se calculează și cum arată
-condițiile de gol și plin: în secțiunea [Codul Gray](#codul-gray).
+Why the pointers cross the boundary in Gray code, how the conversion works, and
+how the empty and full conditions look are all covered in [Gray code](#gray-code).
 
-### Parcursul unei date
+### Life of a data word
 
-1. **`wr_clk`, front 0:** `wr_en = 1`, `full = 0` → datele intră în memorie, `wbin` crește, `wptr_gray` se actualizează.
-2. **`rd_clk`, front 1:** primul flip-flop din `u_sync_w2r` prinde noul `wptr_gray`.
-3. **`rd_clk`, front 2:** valoarea ajunge în `rq2_wptr_gray`.
-4. **`rd_clk`, front 3:** `rd_ptr_empty` vede pointerii diferiți → `empty` coboară. `rd_data` arată deja datele.
-5. **Primul front cu `rd_en = 1`:** elementul e consumat, `rbin` crește.
+1. **`wr_clk`, edge 0:** `wr_en = 1` and `full = 0`, so the data goes into memory, `wbin` increments and `wptr_gray` updates.
+2. **`rd_clk`, edge 1:** the first flip-flop in `u_sync_w2r` captures the new `wptr_gray`.
+3. **`rd_clk`, edge 2:** the value reaches `rq2_wptr_gray`.
+4. **`rd_clk`, edge 3:** `rd_ptr_empty` sees different pointers, so `empty` goes low. `rd_data` already shows the word.
+5. **First edge with `rd_en = 1`:** the word is consumed and `rbin` increments.
 
-### De ce flag-urile sunt pesimiste
+### Why the flags are pessimistic
 
-Din cauza celor două cicluri de sincronizare, `full` poate rămâne
-ridicat scurt timp după ce s-a eliberat spațiu. Pierdere de
-performanță, acceptabilă. Inversul — `full` care se lasă prea
-târziu — înseamnă date pierdute.
+Because of the two synchronization cycles, `full` can stay high briefly after
+space has been freed. That costs some throughput, which is acceptable. The
+opposite, a `full` that drops too late relative to writes, would mean lost data.
 
-Același lucru pentru `empty`: domeniul de citire vede un pointer de scriere
-vechi, deci crede că s-a scris mai puțin decât în realitate. `empty` coboară
-târziu, dar niciodată nu se citește o locație nescrisă.
+The same applies to `empty`. The read domain sees an old write pointer, so it
+believes less has been written than really has. `empty` goes low late, but an
+unwritten entry is never read.
 
-## Codul Gray
+## Gray code
 
-### Ce este
+### What it is
 
-Codul Gray (numit și *reflected binary code*) este o ordonare a numerelor în care
-**două valori consecutive diferă printr-un singur bit** — inclusiv la revenirea
-de la ultima valoare la 0.
+Gray code (also called *reflected binary code*) is an ordering of numbers in
+which **any two consecutive values differ in exactly one bit**, including the
+wrap from the last value back to 0.
 
-| Zecimal | Binar | Gray | Biți schimbați în binar | Biți schimbați în Gray |
+| Decimal | Binary | Gray | Bits changed in binary | Bits changed in Gray |
 |---|---|---|---|---|
 | 0 | `000` | `000` | – | – |
 | 1 | `001` | `001` | 1 | 1 |
@@ -366,50 +368,50 @@ de la ultima valoare la 0.
 | 7 | `111` | `100` | 1 | 1 |
 | 0 | `000` | `000` | **3** | 1 |
 
-În binar, o incrementare poate schimba oricâți biți. În Gray, mereu exact unul.
+A binary increment can flip any number of bits. A Gray increment always flips exactly one.
 
-Gray nu e un cod pentru aritmetică — nu poți aduna direct în el. De aceea
-pointerii se incrementează în binar și se convertesc în Gray doar ca să
-traverseze granița.
+Gray code is not meant for arithmetic, and you cannot add in it directly. So the
+pointers are incremented in binary and converted to Gray only to cross the
+boundary.
 
-### Cum se construiește: prin reflexie
+### How it is built: by reflection
 
-Pornești de la 1 bit (`0`, `1`). Pentru un bit în plus:
+Start from 1 bit (`0`, `1`). To add one more bit:
 
-1. scrii lista existentă;
-2. dedesubt o scrii în oglindă (de jos în sus);
-3. pui `0` în fața primei jumătăți și `1` în fața celei oglindite.
+1. write down the existing list;
+2. write it again below, in reverse order (the mirror image);
+3. prefix the first half with `0` and the mirrored half with `1`.
 
 ```
- 1 bit     2 biți      3 biți
+ 1 bit     2 bits      3 bits
    0        0 0         0 00
    1        0 1         0 01
            ─────        0 11
             1 1         0 10
-            1 0        ──────   ← oglinda
+            1 0        ──────   ← mirror
                         1 10
                         1 11
                         1 01
                         1 00
 ```
 
-La granița dintre jumătăți se schimbă doar bitul nou adăugat (restul e identic,
-fiind oglindă). În interiorul fiecărei jumătăți proprietatea vine din lista
-anterioară. Tot din oglindire vine și [condiția de plin](#condiția-de-plin-în-cod-gray).
+At the seam between the halves only the new bit changes, because the rest is a
+mirror image. Inside each half, the one-bit property comes from the previous
+list. The same reflection is also where the [full condition](#full-condition-in-gray-code) comes from.
 
-### Conversia binar → Gray
+### Binary to Gray conversion
 
 ```systemverilog
 assign wgray_next = (wbin_next >> 1) ^ wbin_next;   // wr_ptr_full.sv
 assign rgray_next = (rbin_next >> 1) ^ rbin_next;   // rd_ptr_empty.sv
 ```
 
-Se folosesc două operații:
+Two operations are involved:
 
-| Operație | Simbol | Ce face | Cost în hardware |
+| Operation | Symbol | What it does | Hardware cost |
 |---|---|---|---|
-| Deplasare logică la dreapta cu 1 | `>> 1` | Mută toți biții cu o poziție spre dreapta. Bitul 0 iese, în MSB intră `0` | **Zero porți** — o deplasare cu o constantă e doar o reconectare a firelor |
-| SAU-exclusiv (XOR) bit cu bit | `^` | Pe fiecare poziție: `1` dacă biții diferă, `0` dacă sunt egali | O poartă XOR pe bit |
+| Logical shift right by 1 | `>> 1` | Moves every bit one position right. Bit 0 drops out and a `0` enters at the MSB | **No gates.** Shifting by a constant is just rewiring |
+| Bitwise exclusive OR (XOR) | `^` | For each position: `1` if the bits differ, `0` if they are equal | One XOR gate per bit |
 
 | a | b | a ^ b |
 |---|---|---|
@@ -418,86 +420,86 @@ Se folosesc două operații:
 | 1 | 0 | 1 |
 | 1 | 1 | 0 |
 
-Două proprietăți ale lui XOR folosite peste tot mai jos:
-`x ^ 0 = x` (lasă bitul neschimbat) și `x ^ 1 = !x` (îl inversează).
+Two XOR properties are used throughout the rest of this section:
+`x ^ 0 = x` leaves a bit unchanged, and `x ^ 1 = !x` inverts it.
 
-Scris bit cu bit, pentru un pointer pe `N` biți:
+Bit by bit, for an `N`-bit pointer:
 
 ```
-g[N-1] = b[N-1]            // b[N-1] ^ 0 — un simplu fir
-g[i]   = b[i+1] ^ b[i]     // pentru i = N-2 ... 0
+g[N-1] = b[N-1]            // b[N-1] ^ 0, just a wire
+g[i]   = b[i+1] ^ b[i]     // for i = N-2 ... 0
 ```
 
-Adică **un bit Gray e 1 când bitul binar de pe aceeași poziție diferă de vecinul lui din stânga.**
+In other words, **a Gray bit is 1 when the binary bit in the same position differs from its left neighbour.**
 
-![Circuit binar → Gray pe 4 biți](docs/bin2gray.svg)
+![Binary to Gray circuit, 4 bits](docs/en/bin2gray.svg)
 
-Exemplu pas cu pas, `bin = 11`:
+Worked example, `bin = 11`:
 
 ```
   bin        1 0 1 1
-  bin >> 1   0 1 0 1     ← biții mutați o poziție la dreapta, 0 intră în stânga
+  bin >> 1   0 1 0 1     ← bits moved one position right, 0 enters on the left
   ───────────────── XOR
   Gray       1 1 1 0
 ```
 
-Pe poziții: `1^0 = 1`, `0^1 = 1`, `1^0 = 1`, `1^1 = 0` → `1110`, adică Gray(11).
+Position by position: `1^0 = 1`, `0^1 = 1`, `1^0 = 1`, `1^1 = 0`, which gives `1110`, i.e. Gray(11).
 
-### De ce se schimbă un singur bit
+### Why exactly one bit changes
 
-Când aduni 1 la un număr binar, toți biții de `1` de la coadă devin `0`, iar
-primul `0` devine `1`. Dacă `k` e poziția celui mai de jos bit `0`, atunci
-**biții 0…k se inversează**, iar cei de deasupra rămân la fel.
+Adding 1 to a binary number turns every trailing `1` into `0` and the lowest
+`0` into `1`. If `k` is the position of that lowest `0`, then **bits 0…k flip**
+and the bits above stay the same.
 
-Aplicat pe `g[i] = b[i+1] ^ b[i]`:
+Applied to `g[i] = b[i+1] ^ b[i]`:
 
-- **i < k:** și `b[i]`, și `b[i+1]` se inversează. Două inversări într-un XOR se anulează → `g[i]` rămâne la fel.
-- **i = k:** `b[k]` se inversează, `b[k+1]` nu → `g[k]` se inversează.
-- **i > k:** nimic nu se schimbă → `g[i]` rămâne la fel.
+- **i < k:** both `b[i]` and `b[i+1]` flip. Two flips inside an XOR cancel out, so `g[i]` stays the same.
+- **i = k:** `b[k]` flips and `b[k+1]` does not, so `g[k]` flips.
+- **i > k:** nothing changes, so `g[i]` stays the same.
 
-Deci se schimbă **exact un bit Gray: `g[k]`**.
+So **exactly one Gray bit changes: `g[k]`**.
 
-Exemplu 7 → 8, cel mai rău caz în binar:
+Example 7 → 8, the worst case in binary:
 
 ```
             b3 b2 b1 b0            g3 g2 g1 g0
    7    =    0  1  1  1    Gray     0  1  0  0
    8    =    1  0  0  0    Gray     1  1  0  0
- schimbat    ✱  ✱  ✱  ✱             ✱  ·  ·  ·
+ changed     ✱  ✱  ✱  ✱             ✱  ·  ·  ·
 ```
 
-Cel mai de jos `0` din `0111` e bitul 3 → `k = 3` → se schimbă doar `g3`.
+The lowest `0` in `0111` is bit 3, so `k = 3` and only `g3` changes.
 
-**Revenirea la 0** (15 → 0 pe 4 biți): `1111 + 1 = 0000`, toți biții se
-inversează. `g2…g0` au ambii vecini inversați, deci rămân la fel; `g3 = b3` se
-inversează → `1000 → 0000`, tot un singur bit.
+**Wrapping to 0** (15 → 0 on 4 bits): `1111 + 1 = 0000`, so every bit flips.
+`g2…g0` see both neighbours flip and stay the same, while `g3 = b3` flips.
+The result is `1000 → 0000`, still a single bit.
 
-### De ce `DEPTH` trebuie să fie putere a lui 2
+### Why `DEPTH` must be a power of 2
 
-Demonstrația merge doar dacă pointerul trece prin **toate** cele `2^N` valori și
-revine la 0 prin depășire naturală. Dacă ai forța un numărător pe 3 biți să
-revină de la 5 la 0:
+The argument above only holds if the pointer walks through **all** `2^N` values
+and wraps to 0 by natural overflow. If you forced a 3-bit counter to wrap from
+5 back to 0:
 
 ```
 5 = 101  → Gray 111
-0 = 000  → Gray 000     ← 3 biți schimbați deodată
+0 = 000  → Gray 000     ← 3 bits change at once
 ```
 
-Sincronizatorul poate prinde o combinație intermediară — exact problema pe care
-Gray trebuia s-o evite.
+The synchronizer could then capture an in-between combination, which is exactly
+the problem Gray code was supposed to prevent.
 
-### Conversia Gray → binar
+### Gray to binary conversion
 
-În acest proiect **nu e folosită**: comparațiile pentru `full` și `empty` se fac
-direct în Gray. Ar fi necesară dacă ai vrea să afli *câte* elemente sunt în FIFO
-(de exemplu pentru un flag `almost_full`), pentru că scăderea se face în binar.
+**Not used** in this project, because the `full` and `empty` comparisons are done
+directly in Gray code. You would need it to know *how many* entries are in the
+FIFO (for an `almost_full` flag, say), since subtraction is done in binary.
 
-Fiecare bit binar e XOR între bitul binar de deasupra lui și bitul Gray de pe
-aceeași poziție:
+Each binary bit is the XOR of the binary bit above it and the Gray bit in the
+same position:
 
 ```
 b[N-1] = g[N-1]
-b[i]   = b[i+1] ^ g[i]     // de sus în jos
+b[i]   = b[i+1] ^ g[i]     // from the top down
 ```
 
 ```systemverilog
@@ -508,48 +510,47 @@ always_comb begin
 end
 ```
 
-Exemplu `1110`: `b3 = 1`, `b2 = 1^1 = 0`, `b1 = 0^1 = 1`, `b0 = 1^0 = 1` → `1011` = 11.
+Example `1110`: `b3 = 1`, `b2 = 1^1 = 0`, `b1 = 0^1 = 1`, `b0 = 1^0 = 1`, which gives `1011` = 11.
 
-La binar → Gray toate XOR-urile lucrează **în paralel** (un singur nivel de
-porți). La Gray → binar fiecare bit depinde de cel de deasupra, deci XOR-urile
-sunt **în lanț**, cu `N-1` niveluri — mai lent pentru pointeri lați.
+In binary-to-Gray, all XORs work **in parallel** (a single gate level). In
+Gray-to-binary, each bit depends on the one above it, so the XORs form a
+**chain** `N-1` levels deep, which is slower for wide pointers.
 
-### De ce cod Gray și nu binar
+### Why Gray code instead of binary
 
-Un sincronizator cu două flip-flopuri protejează un singur bit.
-Pointerul are 4 biți care nu ajung simultan în celălalt domeniu —
-la trecerea de la 0111 la 1000 se pot citi valori care n-au existat
-niciodată. În cod Gray se schimbă un singur bit între valori
-consecutive, deci eșantionarea în timpul tranziției dă ori valoarea
-veche, ori pe cea nouă.
+A two-flip-flop synchronizer protects a single bit. A 4-bit pointer's bits do
+not arrive in the other domain at the same moment, so a transition such as
+`0111 → 1000` can be sampled as a value that never existed. In Gray code
+consecutive values differ in one bit, so sampling during a transition yields
+either the old value or the new one.
 
-Concret: la `0111 → 1000` toți cei 4 biți sunt în tranziție și ajung la
-sincronizator cu întârzieri ușor diferite. Dacă frontul lui `rd_clk` cade chiar
-atunci, se pot eșantiona `1111`, `0000`, `1100` sau orice altă combinație — iar
-comparația cu pointerul de citire dă un `empty` complet greșit. În Gray aceeași
-trecere e `0100 → 1100`: doar `g3` e în tranziție, deci se citește fie `0100` (7),
-fie `1100` (8). Ambele sunt valori reale; în cel mai rău caz afli cu un ciclu mai
-târziu.
+Concretely, during `0111 → 1000` all four bits are switching, and each reaches
+the synchronizer with a slightly different delay. If the `rd_clk` edge lands
+right then, the synchronizer can capture `1111`, `0000`, `1100` or any other
+mix, and comparing that against the read pointer produces a completely wrong
+`empty`. In Gray code the same step is `0100 → 1100`: only `g3` is switching,
+so the result is either `0100` (7) or `1100` (8). Both are real values; at
+worst the change is seen one cycle later.
 
-### De ce Gray-ul trebuie să iasă direct din registru
+### Why the Gray pointer must come straight from a register
 
-`wptr_gray` și `rptr_gray` sunt registre, nu `assign`-uri. Dacă ai trimite spre
-sincronizator direct ieșirea combinațională `(bin >> 1) ^ bin`, porțile XOR s-ar
-stabiliza cu întârzieri diferite după fiecare front, iar ieșirea ar putea trece
-scurt prin valori cu mai mulți biți schimbați (glitch-uri). Proprietatea „un
-singur bit” e valabilă doar pentru valorile *finale*, nu și în timpul propagării.
-Un registru rezolvă problema: ieșirea lui se schimbă o singură dată, curat, pe front.
+`wptr_gray` and `rptr_gray` are registers, not `assign`s. If the combinational
+output `(bin >> 1) ^ bin` fed the synchronizer directly, the XOR gates would
+settle with different delays after each edge, and the output could briefly pass
+through values with several bits changed (glitches). The one-bit property holds
+only for the *final* values, not while they propagate. A register fixes this,
+because its output changes once, cleanly, on the clock edge.
 
-### Condiția de gol în cod Gray
+### Empty condition in Gray code
 
-Gol = pointerii identici pe toți biții. Fiecare număr are un singur cod Gray și
-invers, deci „egali în binar” înseamnă exact „egali în Gray”:
+Empty means the pointers are identical in every bit. Every number has exactly
+one Gray code and vice versa, so "equal in binary" is the same as "equal in Gray":
 
 ```systemverilog
 empty <= (rgray_next == rq2_wptr_gray);
 ```
 
-### Condiția de plin în cod Gray
+### Full condition in Gray code
 
 | bin | Gray | | bin | Gray |
 |---|---|---|---|---|
@@ -562,45 +563,42 @@ empty <= (rgray_next == rq2_wptr_gray);
 | 6 | `0101` | | 14 | `1001` |
 | 7 | `0100` | | 15 | `1000` |
 
-Plin înseamnă `wbin = rbin + DEPTH`. De exemplu `rbin = 3` → `0010` și
-`wbin = 11` → `1110`: diferă **primii doi biți**, restul sunt egali.
-A doua jumătate a secvenței Gray e prima jumătate în oglindă, cu MSB-ul pe 1 —
-oglindirea inversează și bitul de sub MSB. Dacă ai inversa doar MSB-ul, ai
-obține `1010` = Gray(12), greșit.
+Full means `wbin = rbin + DEPTH`. For example, `rbin = 3` → `0010` and
+`wbin = 11` → `1110`: the **top two bits** differ and the rest are equal. The
+second half of the Gray sequence is a mirror of the first half with the MSB set,
+and that mirroring also inverts the bit just below the MSB. Inverting only the
+MSB would give `1010` = Gray(12), which is wrong.
 
-În cod, inversarea celor doi biți se face cu un XOR cu o mască:
+In the code, the two bits are inverted by XOR-ing with a mask:
 
 ```systemverilog
 localparam logic [ADDR_W:0] TOP2 = 3 << (ADDR_W - 1);   // ADDR_W = 3 → 1100
 full <= (wgray_next == (wq2_rptr_gray ^ TOP2));
 ```
 
-`^ 1100` inversează biții unde masca are `1` și îi lasă neschimbați unde are `0`,
-deci într-o singură comparație verifici „primii doi biți diferiți, restul egali”.
+`^ 1100` inverts the bits where the mask is `1` and leaves them alone where it
+is `0`, so a single comparison checks "top two bits different, the rest equal".
 
-### Unde apare Gray în cod
+### Where Gray code appears in the source
 
-| Fișier | Cod | Rol |
+| File | Code | Role |
 |---|---|---|
-| `wr_ptr_full.sv` | `wgray_next = (wbin_next >> 1) ^ wbin_next` | Conversie binar → Gray |
-| `wr_ptr_full.sv` | `wptr_gray <= wgray_next` | Registrul care trimite Gray-ul spre citire |
-| `wr_ptr_full.sv` | `full <= (wgray_next == (wq2_rptr_gray ^ TOP2))` | Condiția de plin |
-| `rd_ptr_empty.sv` | `rgray_next = (rbin_next >> 1) ^ rbin_next` | Conversie binar → Gray |
-| `rd_ptr_empty.sv` | `rptr_gray <= rgray_next` | Registrul care trimite Gray-ul spre scriere |
-| `rd_ptr_empty.sv` | `empty <= (rgray_next == rq2_wptr_gray)` | Condiția de gol |
-| `sync_2ff.sv` | `meta <= d; q_r <= meta;` | Transportă Gray-ul peste graniță |
+| `wr_ptr_full.sv` | `wgray_next = (wbin_next >> 1) ^ wbin_next` | Binary to Gray conversion |
+| `wr_ptr_full.sv` | `wptr_gray <= wgray_next` | Register that sends the Gray pointer to the read domain |
+| `wr_ptr_full.sv` | `full <= (wgray_next == (wq2_rptr_gray ^ TOP2))` | Full condition |
+| `rd_ptr_empty.sv` | `rgray_next = (rbin_next >> 1) ^ rbin_next` | Binary to Gray conversion |
+| `rd_ptr_empty.sv` | `rptr_gray <= rgray_next` | Register that sends the Gray pointer to the write domain |
+| `rd_ptr_empty.sv` | `empty <= (rgray_next == rq2_wptr_gray)` | Empty condition |
+| `sync_2ff.sv` | `meta <= d; q_r <= meta;` | Carries the Gray pointer across the boundary |
 
-## Verificare
+## Verification
 
-- Model de referință: coadă software comparată cu DUT-ul
-- Stimuli constrained random, rate de scriere/citire variabile
-- Coverage: plin, gol, aproape-plin, aproape-gol, rate relative
-- Assertions: fără scriere pe full, fără citire pe empty, ordine păstrată
-- **Bug hunting**: ramura `injected-bugs` conține 3 defecte
-  intenționate (sincronizator cu un registru, pointeri binari,
-  comparație greșită la full) — toate prinse de testbench
+- Reference model: a software queue compared against the DUT
+- Constrained-random stimulus with varying write/read rates
+- Coverage: full, empty, almost full, almost empty, relative rates
+- Assertions: no write when full, no read when empty, data order preserved
 
-## Ce aș face diferit
+## What I would do differently
 
-Memoria e inferată ca registre, nu ca block RAM. Pentru adâncimi
-mari ar trebui instanțiat explicit un bloc RAM.
+The memory is inferred as registers rather than block RAM. For large depths, a
+block RAM should be instantiated explicitly.
