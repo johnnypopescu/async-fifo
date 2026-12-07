@@ -1,10 +1,7 @@
-// FIFO sincron — încălzirea dinainte de varianta asincronă.
-//
-// Aceeași idee cu bitul suplimentar în pointeri, dar fără cod Gray și fără
-// sincronizatoare: totul e pe un singur ceas, deci flag-urile sunt exacte.
+// Synchronous FIFO baseline (single clock domain)
 module sync_fifo #(
   parameter int WIDTH = 8,
-  parameter int DEPTH = 8          // putere a lui 2
+  parameter int DEPTH = 8          // power of 2
 ) (
   input  logic             clk,
   input  logic             rst_n,
@@ -19,7 +16,7 @@ module sync_fifo #(
   localparam int ADDR_W = $clog2(DEPTH);
 
   logic [WIDTH-1:0] mem [0:DEPTH-1];
-  logic [ADDR_W:0]  wptr, rptr;    // ADDR_W biți de adresă + 1 bit suplimentar
+  logic [ADDR_W:0]  wptr, rptr;    // extra MSB distinguishes full vs empty
 
   wire do_write = wr_en && !full;
   wire do_read  = rd_en && !empty;

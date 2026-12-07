@@ -1,31 +1,15 @@
-// FIFO asincron — modulul de top.
-//
-//   domeniul wr_clk                              domeniul rd_clk
-//  ┌──────────────┐   wptr_gray   ┌─────────┐  rq2_wptr_gray ┌───────────────┐
-//  │ wr_ptr_full  │──────────────>│sync_2ff │───────────────>│ rd_ptr_empty  │
-//  │              │               └─────────┘                │               │
-//  │              │ wq2_rptr_gray ┌─────────┐   rptr_gray    │               │
-//  │              │<──────────────│sync_2ff │<───────────────│               │
-//  └──────┬───────┘               └─────────┘                └───────┬───────┘
-//         │ waddr                ┌──────────┐                  raddr │
-//         └─────────────────────>│ fifo_mem │<───────────────────────┘
-//                   wr_data ────>│          │────> rd_data
-//                                └──────────┘
-//
-// Scriere acceptată când wr_en && !full; citire când rd_en && !empty.
-// DEPTH trebuie să fie putere a lui 2 (pointerii Gray se bazează pe asta).
-// Resetările se presupun deja sincronizate în domeniile lor.
+// Parameterizable asynchronous FIFO (DEPTH must be a power of 2).
 module async_fifo #(
   parameter int WIDTH = 8,
   parameter int DEPTH = 8
 ) (
-  // domeniul de scriere
+  // Write domain
   input  logic             wr_clk,
   input  logic             wr_rst_n,
   input  logic             wr_en,
   input  logic [WIDTH-1:0] wr_data,
   output logic             full,
-  // domeniul de citire
+  // Read domain
   input  logic             rd_clk,
   input  logic             rd_rst_n,
   input  logic             rd_en,
@@ -68,7 +52,7 @@ module async_fifo #(
     .empty         (empty)
   );
 
-  // pointerul de citire -> domeniul de scriere (pentru full)
+  // Sync read pointer into write clock domain
   sync_2ff #(.WIDTH(ADDR_W+1)) u_sync_r2w (
     .clk   (wr_clk),
     .rst_n (wr_rst_n),
@@ -76,7 +60,7 @@ module async_fifo #(
     .q     (wq2_rptr_gray)
   );
 
-  // pointerul de scriere -> domeniul de citire (pentru empty)
+  // Sync write pointer into read clock domain
   sync_2ff #(.WIDTH(ADDR_W+1)) u_sync_w2r (
     .clk   (rd_clk),
     .rst_n (rd_rst_n),

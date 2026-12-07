@@ -1,13 +1,6 @@
 `timescale 1ns/1ps
 
-// Testbench pentru async_fifo — prima variantă.
-//
-// - două ceasuri necorelate: 100 MHz (scriere) și ~73 MHz (citire)
-// - model de referință: o coadă SystemVerilog
-// - stimuli random cu rate de scriere/citire diferite pe faze
-// - verificări: date în ordine, fără overflow/underflow,
-//   full ridicat când e plin, empty ridicat când e gol
-// - la final: sumar de coverage (s-a atins plin, gol, aproape-plin etc.)
+// Self-checking testbench for async_fifo (100 MHz write vs ~73 MHz read)
 module tb_async_fifo;
 
   localparam int  WIDTH   = 8;
@@ -15,7 +8,6 @@ module tb_async_fifo;
   localparam real WR_HALF = 5.0;     // 100 MHz
   localparam real RD_HALF = 6.849;   // ~73 MHz
 
-  // ---------------------------------------------------------------- semnale
   logic             wr_clk = 0, rd_clk = 0;
   logic             wr_rst_n = 0, rd_rst_n = 0;
   logic             wr_en = 0, rd_en = 0;
@@ -39,22 +31,20 @@ module tb_async_fifo;
   always #(WR_HALF) wr_clk = ~wr_clk;
   always #(RD_HALF) rd_clk = ~rd_clk;
 
-  // ------------------------------------------------------ model și contoare
+  // Reference queue and coverage counters
   logic [WIDTH-1:0] model [$];
   logic [WIDTH-1:0] expected;
 
-  int wr_prob = 0;   // probabilitatea (%) de a cere scriere pe un front
-  int rd_prob = 0;   // probabilitatea (%) de a cere citire pe un front
+  int wr_prob = 0;
+  int rd_prob = 0;
   int errors  = 0;
 
   int n_writes = 0, n_reads = 0;
-  int n_wr_blocked = 0, n_rd_blocked = 0;   // cereri refuzate de full/empty
-  int n_full = 0, n_empty = 0;              // cicluri cu flag-ul ridicat
+  int n_wr_blocked = 0, n_rd_blocked = 0;
+  int n_full = 0, n_empty = 0;
   int n_almost_full = 0, n_almost_empty = 0;
 
-  // ------------------------------------------------ domeniul de scriere
-  // Tot ce se citește aici (wr_en, full, wr_data) are valoarea de dinaintea
-  // frontului — exact ce vede și DUT-ul. Noii stimuli se dau cu <=.
+  // Write domain monitor & stimulus
   always @(posedge wr_clk) begin
     if (wr_rst_n) begin
       if (model.size() == DEPTH && !full) begin
@@ -76,7 +66,7 @@ module tb_async_fifo;
     wr_data <= $urandom;
   end
 
-  // ------------------------------------------------- domeniul de citire
+  // Read domain monitor & stimulus
   always @(posedge rd_clk) begin
     if (rd_rst_n) begin
       if (model.size() == 0 && !empty) begin
@@ -88,7 +78,7 @@ module tb_async_fifo;
       if (rd_en && !empty) begin
         if (model.size() == 0) begin
           errors++;
-          $display("[%0t] EROARE: underflow — DUT a citit din FIFO gol", $time);
+          $display("[%0t] EROARE: underflow (DUT a citit din FIFO gol)", $time);
         end else begin
           expected = model.pop_front();
           n_reads++;
@@ -106,7 +96,6 @@ module tb_async_fifo;
     rd_en <= ($urandom % 100) < rd_prob;
   end
 
-  // ------------------------------------------------------------- scenariu
   task automatic phase(input string name, input int pw, input int pr, input int cycles);
     $display("[%0t] faza: %s (scriere %0d%%, citire %0d%%, %0d cicluri)",
              $time, name, pw, pr, cycles);
@@ -134,15 +123,15 @@ module tb_async_fifo;
     repeat (5) @(posedge wr_clk);
 
     phase("echilibrat",           50,  50, 3000);
-    phase("scriere rapida",       90,  20, 3000);   // stă mult pe full
-    phase("citire rapida",        20,  90, 3000);   // stă mult pe empty
+    phase("scriere rapida",       90,  20, 3000);   // exercise full stalls
+    phase("citire rapida",        20,  90, 3000);   // exercise empty stalls
     phase("umple pana la plin",  100,   0,  100);
     phase("goleste complet",       0, 100,  100);
-    phase("rate aproape egale",   70, 100, 3000);   // 70 MHz vs 73 MHz efectiv
+    phase("rate aproape egale",   70, 100, 3000);   // 70 MHz vs 73 MHz effective
     phase("rafale scurte",        95,  95, 2000);
     phase("golire finala",         0, 100,   50);
 
-    // așteaptă să se golească tot, cu limită
+    // Wait for FIFO to drain completely
     for (int i = 0; i < 1000 && model.size() != 0; i++) @(posedge rd_clk);
     repeat (10) @(posedge rd_clk);
 
@@ -175,7 +164,7 @@ module tb_async_fifo;
     end
   end
 
-  // watchdog: dacă ceva se blochează, nu rulăm la infinit
+  // Simulation watchdog
   initial begin
     #5_000_000;
     $fatal(1, "TIMEOUT");

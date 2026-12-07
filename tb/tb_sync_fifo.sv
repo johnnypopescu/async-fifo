@@ -1,7 +1,6 @@
 `timescale 1ns/1ps
 
-// Testbench scurt pentru sync_fifo (încălzirea).
-// Pe un singur ceas flag-urile trebuie să fie EXACTE, nu doar pesimiste.
+// Self-checking testbench for sync_fifo
 module tb_sync_fifo;
 
   localparam int WIDTH = 8;

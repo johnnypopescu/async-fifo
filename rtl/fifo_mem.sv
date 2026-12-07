@@ -1,12 +1,4 @@
-// Memorie dual-port: scriere sincronă pe wr_clk, citire combinațională.
-//
-// Citirea combinațională e sigură deși datele sunt scrise în alt domeniu:
-// o locație devine citibilă doar după ce pointerul de scriere a trecut prin
-// sincronizator (minim 2 fronturi de rd_clk), deci datele de la `raddr`
-// sunt stabile de mult când domeniul de citire le folosește.
-//
-// Rezultat: FIFO de tip first-word-fall-through — `rd_data` e valid
-// oricând `empty` e 0, iar `rd_en` doar avansează la următorul element.
+// Dual-port FIFO memory: synchronous write, combinational (FWFT) read
 module fifo_mem #(
   parameter int WIDTH  = 8,
   parameter int ADDR_W = 3
