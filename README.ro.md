@@ -284,6 +284,14 @@ O dată scrisă e disponibilă la citire imediat după frontul de scriere: `empt
 
 ## Cum se rulează
 
+### Vivado (Simulare comportamentală)
+
+1. Creează un proiect RTL nou și adaugă fișierele din `rtl/` ca **Design Sources** (`async_fifo.sv`, `fifo_mem.sv`, `wr_ptr_full.sv`, `rd_ptr_empty.sv`, `sync_2ff.sv`).
+2. Adaugă `tb/tb_async_fifo.sv` ca **Simulation Source** și setează `tb_async_fifo` ca top de simulare.
+3. Rulează Behavioral Simulation (pentru `sync_fifo`, folosește `rtl/sync_fifo.sv` și `tb/tb_sync_fifo.sv`).
+
+### Icarus Verilog (CLI)
+
 ```bash
 make sim       # FIFO asincron, Icarus Verilog
 make sim-sync  # FIFO sincron (încălzire)

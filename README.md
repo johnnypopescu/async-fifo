@@ -286,6 +286,14 @@ A written word is readable right after the write edge, because `empty` goes low 
 
 ## Running
 
+### Vivado (Behavioral Simulation)
+
+1. Create a new RTL Project and add `rtl/` files as **Design Sources** (`async_fifo.sv`, `fifo_mem.sv`, `wr_ptr_full.sv`, `rd_ptr_empty.sv`, `sync_2ff.sv`).
+2. Add `tb/tb_async_fifo.sv` as a **Simulation Source** and set `tb_async_fifo` as the simulation top.
+3. Run Behavioral Simulation (for `sync_fifo`, add `rtl/sync_fifo.sv` and `tb/tb_sync_fifo.sv` instead).
+
+### Icarus Verilog (CLI)
+
 ```bash
 make sim       # asynchronous FIFO, Icarus Verilog
 make sim-sync  # synchronous FIFO (warm-up)
